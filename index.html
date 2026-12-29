@@ -483,7 +483,7 @@
         let itemToDeleteId = null;
         let isSyncing = false;
         let lastLocalSaveAt = 0;
-        const AUTO_SYNC_INTERVAL_MS = 15000; // Verifica novidades a cada 15 segundos
+        const AUTO_SYNC_INTERVAL_MS = 10000; // Verifica novidades automaticamente a cada 10 segundos
 
         function formatNumber(num) {
             return num.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
@@ -503,11 +503,11 @@
         }
 
         function startAutoSync() {
-            // Atualiza automaticamente a cada 15s quando o separador está visível
+            // Atualiza automaticamente a cada 10s quando o separador está visível
             setInterval(() => {
                 if (document.hidden) return;
-                // Evita atropelar uma gravação local recente (aguarda 6s)
-                if (Date.now() - lastLocalSaveAt < 6000) return;
+                // Evita atropelar uma gravação local recente (aguarda 4s)
+                if (Date.now() - lastLocalSaveAt < 4000) return;
                 syncWithSheets(false);
             }, AUTO_SYNC_INTERVAL_MS);
 
@@ -517,18 +517,6 @@
                     syncWithSheets(false);
                 }
             });
-        }
-
-        function initApp() {
-            try {
-                loadData();
-                renderAll();
-                safeIcons();
-                syncWithSheets(false);
-            } catch (err) {
-                items = JSON.parse(JSON.stringify(DEFAULT_ITEMS));
-                renderAll();
-            }
         }
 
         if (document.readyState === 'loading') {
