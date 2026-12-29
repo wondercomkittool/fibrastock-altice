@@ -110,6 +110,50 @@
 
     </main>
 
+    <!-- Modal: Identificação e Destino -->
+    <div id="move-modal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl shadow-xl w-full max-w-sm overflow-hidden">
+            <div id="move-modal-header" class="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between bg-slate-50">
+                <h3 id="move-modal-title" class="font-bold text-slate-800 text-sm">Confirmar Movimento</h3>
+                <button type="button" onclick="closeMoveModal()" class="text-slate-400 hover:text-slate-600 text-lg leading-none px-1">&times;</button>
+            </div>
+            <form onsubmit="confirmMove(event)" class="p-5 space-y-3.5">
+                <p id="move-modal-summary" class="text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2"></p>
+
+                <div>
+                    <label for="move-user-name" class="block text-xs font-semibold text-slate-600 mb-1">O teu nome *</label>
+                    <select id="move-user-name" required
+                        class="w-full text-sm bg-white border border-slate-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                        <option value="" disabled selected>Seleciona o teu nome...</option>
+                        <option value="Filipe Féteira">Filipe Féteira</option>
+                        <option value="Jorge Martins Silva">Jorge Martins Silva</option>
+                        <option value="Luis Monteiro">Luis Monteiro</option>
+                        <option value="Mário Ferreira">Mário Ferreira</option>
+                        <option value="Pedro Inácio">Pedro Inácio</option>
+                        <option value="Ricardo Guedes">Ricardo Guedes</option>
+                        <option value="Ricardo J. Cardoso">Ricardo J. Cardoso</option>
+                        <option value="Tito Louçada">Tito Louçada</option>
+                    </select>
+                </div>
+
+                <div id="move-dest-wrapper">
+                    <label for="move-dest" class="block text-xs font-semibold text-slate-600 mb-1">Destino das fibras *</label>
+                    <input type="text" id="move-dest" placeholder="Ex: Obra Braga / OLT Centro / Carrinha 2"
+                        class="w-full text-sm border border-slate-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-red-500">
+                </div>
+
+                <div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                    <button type="button" onclick="closeMoveModal()" class="px-3.5 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg">
+                        Cancelar
+                    </button>
+                    <button type="submit" id="move-modal-submit" class="px-4 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-500 rounded-lg shadow-sm">
+                        Confirmar
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
     <!-- Toast -->
     <div id="toast" class="fixed bottom-4 right-4 bg-slate-900 text-white px-4 py-2 rounded-xl shadow-lg text-xs font-medium opacity-0 pointer-events-none transition-opacity duration-200 z-50">
         Guardado
@@ -120,6 +164,7 @@
         const SHEETS_API_URL = 'https://script.google.com/macros/s/AKfycbzbgrf0yTKrajBh_ltR04qYXSnuSCiQNwrbE7UP9zIadPoa5qXNm7R_iSo5Bjpzc6hdvQ/exec';
         const STORAGE_KEY_ITEMS = 'fibrastock_simple_v1';
         const STORAGE_KEY_HISTORY = 'fibrastock_simple_v1_hist';
+        const STORAGE_KEY_USER = 'fibrastock_simple_user';
         const LOW_THRESHOLD = 50;
 
         const CATEGORY_ORDER = [
@@ -154,7 +199,7 @@
         let currentFilter = 'ALL';
         let isSyncing = false;
         let lastLocalSave = 0;
-
+        let pendingMove = null;
         // Armazenamento seguro (evita erros se o browser bloquear localStorage)
         const mem = {};
         function getStore(k) {
@@ -336,19 +381,101 @@
                 return;
             }
 
+            pendingMove = { id, dir, qty };
+
+            const isOut = dir === -1;
+            const titleEl = document.getElementById('move-modal-title');
+            const summaryEl = document.getElementById('move-modal-summary');
+            const destWrapper = document.getElementById('move-dest-wrapper');
+            const destInput = document.getElementById('move-dest');
+            const nameInput = document.getElementById('move-user-name');
+            const submitBtn = document.getElementById('move-modal-submit');
+
+            titleEl.textContent = isOut ? 'Debitar Stock' : 'Repor Stock';
+            summaryEl.textContent = `${isOut ? 'Saída (-' : 'Entrada (+'}${fmt(qty)}): ${item.connA} → ${item.connB} (${item.meters}m)`;
+            nameInput.value = getStore(STORAGE_KEY_USER) || '';
+
+            if (isOut) {
+                destWrapper.classList.remove('hidden');
+                destInput.required = true;
+                destInput.value = '';
+                submitBtn.className = 'px-4 py-2 text-xs font-semibold text-white bg-red-600 hover:bg-red-500 rounded-lg shadow-sm';
+                submitBtn.textContent = 'Confirmar Débito';
+            } else {
+                destWrapper.classList.add('hidden');
+                destInput.required = false;
+                destInput.value = '';
+                submitBtn.className = 'px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-500 rounded-lg shadow-sm';
+                submitBtn.textContent = 'Confirmar Reposição';
+            }
+
+            document.getElementById('move-modal').classList.remove('hidden');
+            setTimeout(() => {
+                if (nameInput.value.trim()) {
+                    if (isOut) destInput.focus();
+                } else {
+                    nameInput.focus();
+                }
+            }, 50);
+        }
+
+        function closeMoveModal() {
+            pendingMove = null;
+            document.getElementById('move-modal').classList.add('hidden');
+        }
+
+        function confirmMove(event) {
+            event.preventDefault();
+            if (!pendingMove) return;
+
+            const { id, dir, qty } = pendingMove;
+            const item = items.find(i => i.id === id);
+            if (!item) {
+                closeMoveModal();
+                return;
+            }
+
+            const userName = document.getElementById('move-user-name').value.trim();
+            const dest = document.getElementById('move-dest').value.trim();
+
+            if (!userName) {
+                showToast('Indica o teu nome.');
+                return;
+            }
+            if (dir === -1 && !dest) {
+                showToast('Indica o destino das fibras.');
+                return;
+            }
+            if (dir === -1 && qty > item.qty) {
+                showToast(`Stock insuficiente (disponível: ${fmt(item.qty)}).`);
+                closeMoveModal();
+                return;
+            }
+
+            setStore(STORAGE_KEY_USER, userName);
+
             item.qty += dir * qty;
+            const descBase = `${item.connA} → ${item.connB} (${item.meters}m)`;
+            const meta = dir === -1
+                ? ` · Por: ${userName} · Destino: ${dest}`
+                : ` · Por: ${userName}`;
+
             historyLog.unshift({
                 id: 'h_' + Date.now(),
                 action: dir > 0 ? 'IN' : 'OUT',
-                itemDesc: `${item.connA} → ${item.connB} (${item.meters}m)`,
+                itemDesc: descBase + meta,
                 delta: qty,
                 date: new Date().toISOString()
             });
             if (historyLog.length > 30) historyLog.pop();
 
+            const input = document.getElementById(`in-${id}`);
+            if (input) input.value = '';
+
+            closeMoveModal();
             saveAndPush();
             render();
-            showToast(`${dir > 0 ? '+' : '-'}${fmt(qty)} em ${item.connA} → ${item.connB} (${item.meters}m)`);
+            showToast(`${dir > 0 ? '+' : '-'}${fmt(qty)} em ${descBase} (${userName})`);
         }
 
         function render() {
