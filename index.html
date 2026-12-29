@@ -60,14 +60,14 @@
     <main class="max-w-5xl mx-auto px-4 py-5 flex-grow w-full space-y-4">
 
         <!-- Resumo Compacto / Filtros Rápidos -->
-        <section class="grid grid-cols-2 gap-2.5 sm:gap-4">
-            <button onclick="setFilter('ZERO')" id="btn-filter-ZERO" class="text-left bg-white p-3 sm:p-4 rounded-xl border border-slate-200 hover:border-red-300 shadow-sm transition-all">
-                <p class="text-[11px] sm:text-xs font-medium text-slate-500">Sem Stock</p>
-                <p id="stat-zero" class="text-lg sm:text-2xl font-bold text-red-600 tabular-nums mt-0.5">0</p>
+        <section class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-4">
+            <button onclick="setFilter('ZERO')" id="btn-filter-ZERO" class="text-left bg-white p-3 sm:p-4 rounded-xl border border-slate-200 hover:border-red-300 shadow-sm transition-all flex flex-col">
+                <p class="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-red-600 mb-1.5">Sem Stock</p>
+                <div id="stat-zero" class="w-full space-y-1 text-xs text-slate-700"></div>
             </button>
-            <button onclick="setFilter('LOW')" id="btn-filter-LOW" class="text-left bg-white p-3 sm:p-4 rounded-xl border border-slate-200 hover:border-amber-300 shadow-sm transition-all">
-                <p class="text-[11px] sm:text-xs font-medium text-slate-500">Stock Baixo</p>
-                <p id="stat-low" class="text-lg sm:text-2xl font-bold text-amber-600 tabular-nums mt-0.5">0</p>
+            <button onclick="setFilter('LOW')" id="btn-filter-LOW" class="text-left bg-white p-3 sm:p-4 rounded-xl border border-slate-200 hover:border-amber-300 shadow-sm transition-all flex flex-col">
+                <p class="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-amber-600 mb-1.5">Stock Baixo</p>
+                <div id="stat-low" class="w-full space-y-1 text-xs text-slate-700"></div>
             </button>
         </section>
 
@@ -265,8 +265,8 @@
                 const btn = document.getElementById(`btn-filter-${key}`);
                 const activeColor = key === 'ZERO' ? 'border-red-500' : 'border-amber-500';
                 btn.className = key === currentFilter
-                    ? `text-left bg-white p-3 sm:p-4 rounded-xl border-2 ${activeColor} shadow-sm transition-all`
-                    : 'text-left bg-white p-3 sm:p-4 rounded-xl border border-slate-200 hover:border-slate-300 shadow-sm transition-all';
+                    ? `text-left bg-white p-3 sm:p-4 rounded-xl border-2 ${activeColor} shadow-sm transition-all flex flex-col`
+                    : 'text-left bg-white p-3 sm:p-4 rounded-xl border border-slate-200 hover:border-slate-300 shadow-sm transition-all flex flex-col';
             });
             render();
         }
@@ -303,10 +303,28 @@
         }
 
         function render() {
-            const zero = items.filter(i => i.qty === 0).length;
-            const low = items.filter(i => i.qty > 0 && i.qty <= LOW_THRESHOLD).length;
-            document.getElementById('stat-zero').textContent = fmt(zero);
-            document.getElementById('stat-low').textContent = fmt(low);
+            const zeroItems = items.filter(i => i.qty === 0);
+            const lowItems = items.filter(i => i.qty > 0 && i.qty <= LOW_THRESHOLD);
+
+            const zeroEl = document.getElementById('stat-zero');
+            zeroEl.innerHTML = zeroItems.length === 0
+                ? `<p class="text-slate-400 italic">Nenhuma tipologia sem stock</p>`
+                : zeroItems.map(i => `
+                    <div class="flex items-center justify-between gap-2 py-0.5 px-2 rounded-md bg-red-50 border border-red-100">
+                        <span class="font-medium text-red-800 truncate">${i.connA} → ${i.connB}</span>
+                        <span class="font-bold text-red-600 tabular-nums shrink-0">${i.meters}m</span>
+                    </div>
+                `).join('');
+
+            const lowEl = document.getElementById('stat-low');
+            lowEl.innerHTML = lowItems.length === 0
+                ? `<p class="text-slate-400 italic">Nenhuma tipologia com stock baixo</p>`
+                : lowItems.map(i => `
+                    <div class="flex items-center justify-between gap-2 py-0.5 px-2 rounded-md bg-amber-50 border border-amber-100">
+                        <span class="font-medium text-amber-900 truncate">${i.connA} → ${i.connB} (${i.meters}m)</span>
+                        <span class="font-bold text-amber-700 tabular-nums shrink-0">${fmt(i.qty)} un.</span>
+                    </div>
+                `).join('');
 
             const q = document.getElementById('search-input').value.trim().toLowerCase();
             const filtered = items.filter(i => {
