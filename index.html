@@ -208,7 +208,7 @@
 
     <!-- Rodapé -->
     <footer class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 w-full text-center text-xs text-slate-400">
-        Os dados são guardados automaticamente no seu navegador (<code class="text-slate-500">fibrastock_it_v3</code>). 
+        Os dados são guardados automaticamente no seu navegador (<code class="text-slate-500">fibrastock_it_v3</code>) e sincronizados com o Google Sheets. 
         <button onclick="openResetModal()" class="underline hover:text-amber-600 ml-1 font-medium transition-colors" title="Restaurar os 17 patch cords e 6 091 unidades de fábrica">Reset Inicial</button>
     </footer>
 
@@ -401,6 +401,53 @@
         const SHEETS_API_URL = 'https://script.google.com/macros/s/AKfycbzbgrf0yTKrajBh_ltR04qYXSnuSCiQNwrbE7UP9zIadPoa5qXNm7R_iSo5Bjpzc6hdvQ/exec';
         const LOW_STOCK_THRESHOLD = 50;
 
+        // Fallback em memória caso o ambiente (ex.: SharePoint sandbox) bloqueie localStorage/sessionStorage
+        const memoryStorage = {};
+        let storageBlockedWarningShown = false;
+
+        function safeIcons() {
+            try {
+                if (window.lucide && typeof window.lucide.createIcons === 'function') {
+                    window.lucide.createIcons();
+                }
+            } catch (e) {
+                // Ignora falhas de ícones em sandbox
+            }
+        }
+
+        function safeGetStorage(key) {
+            try {
+                if (window.localStorage) return window.localStorage.getItem(key);
+            } catch (err) {
+                // Tenta sessionStorage
+            }
+            try {
+                if (window.sessionStorage) return window.sessionStorage.getItem(key);
+            } catch (err2) {
+                if (!storageBlockedWarningShown) {
+                    storageBlockedWarningShown = true;
+                    setTimeout(() => {
+                        showToast('SharePoint bloqueou cache local; a usar Google Sheets.');
+                    }, 600);
+                }
+            }
+            return Object.prototype.hasOwnProperty.call(memoryStorage, key) ? memoryStorage[key] : null;
+        }
+
+        function safeSetStorage(key, value) {
+            memoryStorage[key] = value;
+            try {
+                if (window.localStorage) window.localStorage.setItem(key, value);
+            } catch (err) {
+                // Ignora bloqueio de sandbox
+            }
+            try {
+                if (window.sessionStorage) window.sessionStorage.setItem(key, value);
+            } catch (err2) {
+                // Ignora bloqueio de sandbox
+            }
+        }
+
         // Ordem das categorias
         const CATEGORY_ORDER = [
             'UPLINK - E2000',
@@ -411,25 +458,18 @@
 
         // Dados exatos fornecidos (17 referências, Total = 6 091 unidades)
         const DEFAULT_ITEMS = [
-            // 1. UPLINK - E2000
             { id: 'u-e2k-8',  category: 'UPLINK - E2000', connA: 'LC/PC', connB: 'E2000/APC', meters: 8,  qty: 2 },
             { id: 'u-e2k-10', category: 'UPLINK - E2000', connA: 'LC/PC', connB: 'E2000/APC', meters: 10, qty: 0 },
             { id: 'u-e2k-12', category: 'UPLINK - E2000', connA: 'LC/PC', connB: 'E2000/APC', meters: 12, qty: 0 },
             { id: 'u-e2k-15', category: 'UPLINK - E2000', connA: 'LC/PC', connB: 'E2000/APC', meters: 15, qty: 118 },
             { id: 'u-e2k-30', category: 'UPLINK - E2000', connA: 'LC/PC', connB: 'E2000/APC', meters: 30, qty: 0 },
-
-            // 2. UPLINK - SC/APC
             { id: 'u-sc-15',  category: 'UPLINK - SC/APC', connA: 'LC/PC', connB: 'SC/APC', meters: 15, qty: 122 },
             { id: 'u-sc-30',  category: 'UPLINK - SC/APC', connA: 'LC/PC', connB: 'SC/APC', meters: 30, qty: 47 },
-
-            // 3. PONS - LC/PC - SC/PC
             { id: 'p-lc-8',   category: 'PONS - LC/PC - SC/PC', connA: 'LC/PC', connB: 'SC/PC', meters: 8,  qty: 594 },
             { id: 'p-lc-10',  category: 'PONS - LC/PC - SC/PC', connA: 'LC/PC', connB: 'SC/PC', meters: 10, qty: 627 },
             { id: 'p-lc-12',  category: 'PONS - LC/PC - SC/PC', connA: 'LC/PC', connB: 'SC/PC', meters: 12, qty: 459 },
             { id: 'p-lc-15',  category: 'PONS - LC/PC - SC/PC', connA: 'LC/PC', connB: 'SC/PC', meters: 15, qty: 573 },
             { id: 'p-lc-30',  category: 'PONS - LC/PC - SC/PC', connA: 'LC/PC', connB: 'SC/PC', meters: 30, qty: 0 },
-
-            // 4. PONS - SC/PC - SC/APC
             { id: 'p-sc-8',   category: 'PONS - SC/PC - SC/APC', connA: 'SC/PC', connB: 'SC/APC', meters: 8,  qty: 621 },
             { id: 'p-sc-10',  category: 'PONS - SC/PC - SC/APC', connA: 'SC/PC', connB: 'SC/APC', meters: 10, qty: 1718 },
             { id: 'p-sc-12',  category: 'PONS - SC/PC - SC/APC', connA: 'SC/PC', connB: 'SC/APC', meters: 12, qty: 462 },
@@ -441,22 +481,65 @@
         let items = [];
         let historyLog = [];
         let itemToDeleteId = null;
+        let isSyncing = false;
+        let lastLocalSaveAt = 0;
+        const AUTO_SYNC_INTERVAL_MS = 15000; // Verifica novidades a cada 15 segundos
 
         function formatNumber(num) {
             return num.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
         }
 
-        document.addEventListener('DOMContentLoaded', () => {
-            loadData();
-            renderAll();
-            lucide.createIcons();
-            // Envia os 17 itens (6 091 un.) na primeira carga da v3 para alinhar o Sheets
-            pushToSheets().then(() => syncWithSheets(false));
-        });
+        function initApp() {
+            try {
+                loadData();
+                renderAll();
+                safeIcons();
+                syncWithSheets(false);
+                startAutoSync();
+            } catch (err) {
+                items = JSON.parse(JSON.stringify(DEFAULT_ITEMS));
+                renderAll();
+            }
+        }
+
+        function startAutoSync() {
+            // Atualiza automaticamente a cada 15s quando o separador está visível
+            setInterval(() => {
+                if (document.hidden) return;
+                // Evita atropelar uma gravação local recente (aguarda 6s)
+                if (Date.now() - lastLocalSaveAt < 6000) return;
+                syncWithSheets(false);
+            }, AUTO_SYNC_INTERVAL_MS);
+
+            // Atualiza imediatamente quando o utilizador volta ao separador/app
+            document.addEventListener('visibilitychange', () => {
+                if (!document.hidden && Date.now() - lastLocalSaveAt >= 3000) {
+                    syncWithSheets(false);
+                }
+            });
+        }
+
+        function initApp() {
+            try {
+                loadData();
+                renderAll();
+                safeIcons();
+                syncWithSheets(false);
+            } catch (err) {
+                items = JSON.parse(JSON.stringify(DEFAULT_ITEMS));
+                renderAll();
+            }
+        }
+
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', initApp);
+        } else {
+            initApp();
+        }
 
         function loadData() {
-            const savedItems = localStorage.getItem(STORAGE_KEY_ITEMS);
-            const savedHistory = localStorage.getItem(STORAGE_KEY_HISTORY);
+            const savedItems = safeGetStorage(STORAGE_KEY_ITEMS);
+            const savedHistory = safeGetStorage(STORAGE_KEY_HISTORY);
 
             if (savedItems) {
                 try {
@@ -466,7 +549,7 @@
                 }
             } else {
                 items = JSON.parse(JSON.stringify(DEFAULT_ITEMS));
-                saveData();
+                safeSetStorage(STORAGE_KEY_ITEMS, JSON.stringify(items));
             }
 
             if (savedHistory) {
@@ -479,18 +562,22 @@
                 historyLog = [
                     { id: 'h_init', action: 'INIT', itemDesc: 'Inventário inicial carregado (17 tipos)', delta: 6091, date: new Date().toISOString() }
                 ];
-                saveData();
+                safeSetStorage(STORAGE_KEY_HISTORY, JSON.stringify(historyLog));
             }
         }
 
         function saveData() {
-            localStorage.setItem(STORAGE_KEY_ITEMS, JSON.stringify(items));
-            localStorage.setItem(STORAGE_KEY_HISTORY, JSON.stringify(historyLog));
+            lastLocalSaveAt = Date.now();
+            safeSetStorage(STORAGE_KEY_ITEMS, JSON.stringify(items));
+            safeSetStorage(STORAGE_KEY_HISTORY, JSON.stringify(historyLog));
             pushToSheets();
         }
 
         async function syncWithSheets(showFeedback = true) {
-            if (!SHEETS_API_URL) return;
+            if (!SHEETS_API_URL || typeof fetch !== 'function') return;
+            if (isSyncing) return;
+            isSyncing = true;
+
             const btn = document.getElementById('sync-btn');
             if (btn) btn.classList.add('opacity-70');
 
@@ -499,8 +586,15 @@
                 if (!res.ok) throw new Error('HTTP ' + res.status);
                 const data = await res.json();
 
+                // Se houve gravação local enquanto o GET decorria, ignora esta resposta antiga
+                if (!showFeedback && Date.now() - lastLocalSaveAt < 6000) {
+                    return;
+                }
+
+                let changed = false;
+
                 if (Array.isArray(data.items) && data.items.length > 0) {
-                    items = data.items.map(i => ({
+                    const normalizedItems = data.items.map(i => ({
                         id: String(i.id),
                         category: String(i.category),
                         connA: String(i.connA),
@@ -508,27 +602,37 @@
                         meters: Number(i.meters) || 0,
                         qty: Math.max(0, Number(i.qty) || 0)
                     }));
-                    localStorage.setItem(STORAGE_KEY_ITEMS, JSON.stringify(items));
-                } else {
+                    if (JSON.stringify(normalizedItems) !== JSON.stringify(items)) {
+                        items = normalizedItems;
+                        safeSetStorage(STORAGE_KEY_ITEMS, JSON.stringify(items));
+                        changed = true;
+                    }
+                } else if (showFeedback) {
                     await pushToSheets();
                 }
 
                 if (Array.isArray(data.history) && data.history.length > 0) {
-                    historyLog = data.history;
-                    localStorage.setItem(STORAGE_KEY_HISTORY, JSON.stringify(historyLog));
+                    if (JSON.stringify(data.history) !== JSON.stringify(historyLog)) {
+                        historyLog = data.history;
+                        safeSetStorage(STORAGE_KEY_HISTORY, JSON.stringify(historyLog));
+                        changed = true;
+                    }
                 }
 
-                renderAll();
+                if (changed || showFeedback) {
+                    renderAll();
+                }
                 if (showFeedback) showToast('Sincronizado com o Google Sheets!');
             } catch (err) {
                 if (showFeedback) showToast('Sem ligação ao Sheets (a usar cópia local).');
             } finally {
+                isSyncing = false;
                 if (btn) btn.classList.remove('opacity-70');
             }
         }
 
         async function pushToSheets() {
-            if (!SHEETS_API_URL) return;
+            if (!SHEETS_API_URL || typeof fetch !== 'function') return;
             try {
                 await fetch(SHEETS_API_URL, {
                     method: 'POST',
@@ -709,7 +813,7 @@
             });
 
             tbody.innerHTML = html;
-            lucide.createIcons();
+            safeIcons();
         }
 
         function quickFilter(status) {
@@ -930,7 +1034,7 @@
                 `;
             }).join('');
 
-            lucide.createIcons();
+            safeIcons();
         }
 
         function clearHistory() {
@@ -970,7 +1074,7 @@
             document.getElementById('restock-note').value = '';
             updateRestockPreview();
             document.getElementById('restock-modal').classList.remove('hidden');
-            lucide.createIcons();
+            safeIcons();
             setTimeout(() => document.getElementById('restock-qty').focus(), 60);
         }
 
